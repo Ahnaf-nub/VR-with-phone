@@ -37,9 +37,23 @@ const ansOut = document.getElementById('ansOut');
 let dc = null, zero = null, last = null;
 const rad = Math.PI / 180;
 
+async function pack(obj) {
+  const stream = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const buf = await new Response(stream).arrayBuffer();
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function unpack(str) {
+  const b64 = str.replace(/[^A-Za-z0-9\-_]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(stream).text());
+}
+
 if (location.hash.length > 2) {
   offerIn.value = decodeURIComponent(location.hash.slice(1));
-  status.textContent = 'Offer loaded! Tap Generate Answer Code.';
+  status.textContent = 'Offer loaded via QR! Tap Generate Answer Code.';
 }
 
 function onOrientation(e) {
@@ -69,7 +83,6 @@ function onOrientation(e) {
   }
 }
 
-// Switch to VR view ONLY when actual video frames start playing
 v.onplaying = () => {
   v.style.display = 'block';
   ui.style.display = 'none';
@@ -81,13 +94,7 @@ v.onplaying = () => {
 document.getElementById('genAns').onclick = async () => {
   status.textContent = 'Generating Answer...';
   try {
-    const cleanInput = offerIn.value.replace(/\s+/g, '');
-    if (!cleanInput) {
-      status.textContent = 'Error: Paste PC Offer code first!';
-      return;
-    }
-
-    const raw = JSON.parse(atob(cleanInput));
+    const raw = await unpack(offerIn.value);
     const pc = new RTCPeerConnection({ iceServers: [] });
 
     pc.ontrack = ev => {
@@ -117,15 +124,12 @@ document.getElementById('genAns').onclick = async () => {
       if (pc.iceGatheringState === 'complete') return resolve();
       const timer = setTimeout(resolve, 1200);
       pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === 'complete') {
-          clearTimeout(timer);
-          resolve();
-        }
+        if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
       };
     });
 
     const lines = pc.localDescription.sdp.split('\r\n').filter(l => !l.startsWith('a=candidate:') || l.includes('typ host'));
-    ansOut.value = btoa(JSON.stringify({ t: pc.localDescription.type, s: lines.join('\r\n') }));
+    ansOut.value = await pack({ t: pc.localDescription.type, s: lines.join('\r\n') });
     status.textContent = 'DONE! Tap Copy Answer Code & paste on PC.';
 
     window.addEventListener('deviceorientation', onOrientation);
