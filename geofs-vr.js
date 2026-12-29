@@ -42,8 +42,13 @@
     document.body.appendChild(badge);
 
     const peer = new Peer('geofsvr-' + code);
+    const show = t => { badge.textContent = 'VR code: ' + code + ' | ' + t; console.log('[VR]', t); };
+    peer.on('open', () => show('PC ready'));
+    peer.on('error', e => show('error: ' + e.type));
     peer.on('disconnected', () => peer.reconnect());
     peer.on('connection', conn => {
+      show('phone found');
+      conn.on('iceStateChanged', st => show('link ' + st));
       conn.on('open', () => {
         scene.useWebVR = true;
         badge.hidden = true;
