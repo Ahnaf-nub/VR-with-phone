@@ -1,86 +1,130 @@
 <!doctype html>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>GeoFS VR</title>
-<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>GeoFS USB VR</title>
 <style>
-  *{box-sizing:border-box}
-  [hidden]{display:none!important}
-  body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:12px 12px 80px;color:#fff;text-align:center;font:10px/1.8 'Press Start 2P',monospace;
-    background:linear-gradient(#1b2a6b 0 25%,#2f55a4 25% 45%,#4f8fd6 45% 65%,#8cc8f0 65% 85%,#3f8f4a 85%) fixed}
-  video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
-  video.live{background:#000;pointer-events:auto}
-  form{position:relative;display:grid;justify-items:center;gap:10px;width:min(100%,360px);padding:16px;background:#2b3040;border:4px solid #101020;box-shadow:8px 8px #101020}
-  svg{width:96px;animation:fly 1.2s steps(2) infinite}
-  @keyframes fly{50%{transform:translateY(6px)}}
-  @media (prefers-reduced-motion:reduce){svg{animation:none}}
-  h1{margin:0;font-size:22px;color:#ffd23f;text-shadow:3px 3px #101020}
-  input,button{font:inherit;width:100%;padding:12px;border:4px solid #101020;border-radius:0;text-align:center}
-  input{background:#000;color:#6dff8b;font-size:16px}
-  button{background:#ff5a36;color:#fff;box-shadow:4px 4px #101020}
-  button:active{transform:translate(4px,4px);box-shadow:none}
-  input:focus,button:focus-visible{outline:3px solid #ffd23f}
-  p{position:fixed;bottom:0;left:0;width:100%;margin:0;padding:10px;background:#33363f;border-top:6px dashed #fff}
-  p:empty{display:none}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#10141f;color:#fff;font-family:monospace;display:grid;place-items:center;min-height:100dvh;padding:16px}
+  video{position:fixed;inset:0;width:100vw;height:100vh;object-fit:fill;background:#000;z-index:1;display:none}
+  .card{position:relative;z-index:2;background:#1c2233;border:2px solid #6dff8b;border-radius:8px;padding:16px;width:min(100%,380px);display:grid;gap:10px}
+  h2{color:#6dff8b;font-size:18px;text-align:center}
+  textarea{width:100%;height:60px;background:#000;color:#6dff8b;border:1px solid #444;padding:8px;font-size:11px}
+  button{padding:12px;background:#ff5a36;color:#fff;border:none;font-weight:bold;font-size:14px;cursor:pointer}
+  button.sec{background:#2ea043}
+  #status{font-size:12px;color:#ffd23f;text-align:center}
 </style>
+</head>
+<body>
 <video id="v" autoplay muted playsinline></video>
-<form id="f"><svg viewBox="0 0 16 9" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fff" d="M2 4h11v2H2z"/><path fill="#ff5a36" d="M1 1h2v3H1zM13 4h2v2h-2z"/><path fill="#c9d3e6" d="M6 6h4v1H6zM6 7h2v1H6zM6 3h3v1H6z"/><path fill="#1b2a6b" d="M11 4h2v1h-2z"/></svg><h1>GEOFS VR</h1><span>Enter the code shown on your PC</span><input id="code" placeholder="VR code" autocapitalize="none" autocomplete="off" spellcheck="false" required><button>TAKE OFF</button></form>
-<p id="s">Start a flight on the PC first</p>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script>
-let conn, zero = null, last = null;
-const rad = Math.PI / 180;
-try { code.value = localStorage.vrCode || ''; } catch (e) {}
 
-function pose(e) {
+<div class="card" id="ui">
+  <h2>GEOFS USB VR</h2>
+  <div id="status">1. Turn ON USB Tethering</div>
+  <textarea id="offerIn" placeholder="Paste PC Offer code here (auto-fills if scanned via QR)"></textarea>
+  <button id="genAns">2. Generate Answer Code</button>
+  <textarea id="ansOut" readonly placeholder="Copy this Answer code back to PC..."></textarea>
+  <button class="sec" id="copyAns">Copy Answer Code</button>
+</div>
+
+<script>
+const v = document.getElementById('v');
+const ui = document.getElementById('ui');
+const status = document.getElementById('status');
+const offerIn = document.getElementById('offerIn');
+const ansOut = document.getElementById('ansOut');
+
+let dc = null, zero = null, last = null;
+const rad = Math.PI / 180;
+
+// Auto-fill if opened via QR code URL hash
+if (location.hash.length > 2) {
+  offerIn.value = location.hash.slice(1);
+  status.textContent = 'Offer loaded! Tap Generate Answer Code.';
+}
+
+function onOrientation(e) {
   if (e.alpha === null) return;
   const a = e.alpha * rad, b = e.beta * rad, g = e.gamma * rad;
   const cA = Math.cos(a), sA = Math.sin(a), cB = Math.cos(b), sB = Math.sin(b), cG = Math.cos(g), sG = Math.sin(g);
-  const side = screen.orientation.angle === 270 ? -1 : 1;
+  const angle = (screen.orientation && screen.orientation.angle) || 0;
+  const side = (angle === 270 || angle === -90) ? -1 : 1;
   const up = [side*(cA*cG - sA*sB*sG), side*(cG*sA + cA*sB*sG), side*(-cB*sG)];
   const d = [-(cA*sG + cG*sA*sB), -(sA*sG - cA*cG*sB), -(cB*cG)];
   const rz = d[0]*up[1] - d[1]*up[0];
-  last = { yaw: Math.atan2(d[0], d[1]), pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))), roll: Math.atan2(-rz, up[2]) };
+
+  last = {
+    yaw: Math.atan2(d[0], d[1]),
+    pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))),
+    roll: Math.atan2(-rz, up[2])
+  };
   zero ??= last;
   const yaw = last.yaw - zero.yaw;
-  if (conn?.open) conn.send({ yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), pitch: last.pitch - zero.pitch, roll: last.roll });
+
+  if (dc && dc.readyState === 'open') {
+    dc.send(JSON.stringify({
+      yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)),
+      pitch: last.pitch - zero.pitch,
+      roll: last.roll
+    }));
+  }
 }
 
-f.onsubmit = async ev => {
-  ev.preventDefault();
-  const id = code.value.trim().toLowerCase();
-  try { localStorage.vrCode = id; } catch (e) {}
-  f.hidden = true;
-  s.textContent = 'Connecting. Tap the screen later to recenter.';
+document.getElementById('genAns').onclick = async () => {
   try {
     await document.documentElement.requestFullscreen();
     await screen.orientation.lock('landscape');
     await navigator.wakeLock.request('screen');
   } catch (e) {}
-  // Mic permission makes the browser share the phone's real Wi-Fi address. Nothing is recorded.
-  s.textContent = 'v3: tap Allow for the microphone';
-  try {
-    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-    mic.getTracks().forEach(track => track.stop());
-  } catch (e) {
-    f.hidden = false;
-    s.textContent = 'v3: microphone was blocked. Allow it in site settings, then retry.';
-    return;
+
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    try { await DeviceOrientationEvent.requestPermission(); } catch (e) {}
   }
-  s.textContent = '1: reaching PeerJS service';
-  const peer = new Peer();
-  peer.on('open', () => {
-    s.textContent = '2: looking for the PC';
-    conn = peer.connect('geofsvr-' + id);
-    conn.on('iceStateChanged', st => { s.textContent = '3: link ' + st; });
-    conn.on('open', () => { s.textContent = '4: linked, waiting for video'; });
-    conn.on('close', () => { s.textContent = 'Disconnected. Reload this page.'; });
-  });
-  peer.on('call', call => {
-    call.answer();
-    call.on('stream', stream => { v.srcObject = stream; v.play(); v.classList.add('live'); s.textContent = ''; });
-  });
-  peer.on('error', err => { s.textContent = 'Error: ' + err.type + '. Check the code and reload.'; });
-  addEventListener('deviceorientation', pose);
+
+  const pc = new RTCPeerConnection({ iceServers: [] });
+
+  pc.ontrack = ev => {
+    v.srcObject = ev.streams[0];
+    v.style.display = 'block';
+    ui.style.display = 'none';
+    v.play();
+  };
+
+  pc.ondatachannel = ev => {
+    dc = ev.channel;
+  };
+
+  try {
+    const raw = JSON.parse(atob(offerIn.value.trim()));
+    await pc.setRemoteDescription({ type: raw.t, sdp: raw.s });
+    const ans = await pc.createAnswer();
+    await pc.setLocalDescription(ans);
+
+    status.textContent = 'Gathering USB IP...';
+    await new Promise(resolve => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') resolve();
+      };
+      setTimeout(resolve, 1500);
+    });
+
+    const lines = pc.localDescription.sdp.split('\r\n').filter(l => !l.startsWith('a=candidate:') || l.includes('typ host'));
+    ansOut.value = btoa(JSON.stringify({ t: pc.localDescription.type, s: lines.join('\r\n') }));
+    status.textContent = '3. Copy Answer code & paste on PC!';
+  } catch (e) {
+    status.textContent = 'Invalid Offer code: ' + e.message;
+  }
+
+  window.addEventListener('deviceorientation', onOrientation);
   v.onclick = () => { zero = last; };
 };
+
+document.getElementById('copyAns').onclick = () => {
+  ansOut.select();
+  navigator.clipboard.writeText(ansOut.value);
+  status.textContent = 'Copied! Paste into PC GeoFS box.';
+};
 </script>
+</body>
+</html>
