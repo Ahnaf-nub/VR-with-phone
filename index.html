@@ -1,0 +1,58 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GeoFS VR</title>
+<style>
+  body{margin:0;background:#000;color:#fff;font:18px system-ui,sans-serif;text-align:center}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain}
+  form{position:relative;padding-top:20vh}
+  input,button{font:inherit;padding:12px;margin:4px}
+  p{position:fixed;bottom:8px;width:100%}
+</style>
+<video id="v" autoplay muted playsinline></video>
+<form id="f"><input id="code" placeholder="Code from the PC" autocapitalize="none" required><button>Start VR</button></form>
+<p id="s">Start a flight on the PC first</p>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+let conn, zero = null, last = null;
+const rad = Math.PI / 180;
+try { code.value = localStorage.vrCode || ''; } catch (e) {}
+
+function pose(e) {
+  if (e.alpha === null) return;
+  const a = e.alpha * rad, b = e.beta * rad, g = e.gamma * rad;
+  const cA = Math.cos(a), sA = Math.sin(a), cB = Math.cos(b), sB = Math.sin(b), cG = Math.cos(g), sG = Math.sin(g);
+  const side = screen.orientation.angle === 270 ? -1 : 1;
+  const up = [side*(cA*cG - sA*sB*sG), side*(cG*sA + cA*sB*sG), side*(-cB*sG)];
+  const d = [-(cA*sG + cG*sA*sB), -(sA*sG - cA*cG*sB), -(cB*cG)];
+  const rz = d[0]*up[1] - d[1]*up[0];
+  last = { yaw: Math.atan2(d[0], d[1]), pitch: Math.asin(Math.max(-1, Math.min(1, d[2]))), roll: Math.atan2(-rz, up[2]) };
+  zero ??= last;
+  const yaw = last.yaw - zero.yaw;
+  if (conn?.open) conn.send({ yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)), pitch: last.pitch - zero.pitch, roll: last.roll });
+}
+
+f.onsubmit = async ev => {
+  ev.preventDefault();
+  const id = code.value.trim().toLowerCase();
+  try { localStorage.vrCode = id; } catch (e) {}
+  f.hidden = true;
+  s.textContent = 'Connecting. Tap the screen later to recenter.';
+  try {
+    await document.documentElement.requestFullscreen();
+    await screen.orientation.lock('landscape');
+    await navigator.wakeLock.request('screen');
+  } catch (e) {}
+  const peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect('geofsvr-' + id);
+    conn.on('close', () => { s.textContent = 'Disconnected. Reload this page.'; });
+  });
+  peer.on('call', call => {
+    call.answer();
+    call.on('stream', stream => { v.srcObject = stream; v.play(); s.textContent = ''; });
+  });
+  peer.on('error', err => { s.textContent = 'Error: ' + err.type + '. Check the code and reload.'; });
+  addEventListener('deviceorientation', pose);
+  v.onclick = () => { zero = last; };
+};
+</script>
