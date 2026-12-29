@@ -43,8 +43,12 @@ f.onsubmit = async ev => {
     await navigator.wakeLock.request('screen');
   } catch (e) {}
   const peer = new Peer();
+  s.textContent = '1: reaching PeerJS service';
   peer.on('open', () => {
+    s.textContent = '2: looking for the PC';
     conn = peer.connect('geofsvr-' + id);
+    conn.on('iceStateChanged', st => { s.textContent = '3: link ' + st; });
+    conn.on('open', () => { s.textContent = '4: linked, waiting for video'; });
     conn.on('close', () => { s.textContent = 'Disconnected. Reload this page.'; });
   });
   peer.on('call', call => {
