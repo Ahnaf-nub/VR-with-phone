@@ -9,10 +9,10 @@
   video{position:fixed;inset:0;width:100vw;height:100vh;object-fit:fill;background:#000;z-index:1;display:none}
   .card{position:relative;z-index:2;background:#1c2233;border:2px solid #6dff8b;border-radius:8px;padding:16px;width:min(100%,380px);display:grid;gap:10px}
   h2{color:#6dff8b;font-size:18px;text-align:center}
-  textarea{width:100%;height:60px;background:#000;color:#6dff8b;border:1px solid #444;padding:8px;font-size:11px}
+  textarea{width:100%;height:64px;background:#000;color:#6dff8b;border:1px solid #444;padding:8px;font-size:11px}
   button{padding:12px;background:#ff5a36;color:#fff;border:none;font-weight:bold;font-size:14px;cursor:pointer}
   button.sec{background:#2ea043}
-  #status{font-size:12px;color:#ffd23f;text-align:center}
+  #status{font-size:12px;color:#ffd23f;text-align:center;word-break:break-word}
 </style>
 </head>
 <body>
@@ -21,10 +21,10 @@
 <div class="card" id="ui">
   <h2>GEOFS USB VR</h2>
   <div id="status">1. Turn ON USB Tethering</div>
-  <textarea id="offerIn" placeholder="Paste PC Offer code here (auto-fills if scanned via QR)"></textarea>
-  <button id="genAns">2. Generate Answer Code</button>
-  <textarea id="ansOut" readonly placeholder="Copy this Answer code back to PC..."></textarea>
-  <button class="sec" id="copyAns">Copy Answer Code</button>
+  <textarea id="offerIn" placeholder="Paste PC Offer code here"></textarea>
+  <button id="genAns" type="button">2. Generate Answer Code</button>
+  <textarea id="ansOut" readonly placeholder="Answer code will appear here..."></textarea>
+  <button class="sec" id="copyAns" type="button">3. Copy Answer Code</button>
 </div>
 
 <script>
@@ -37,9 +37,8 @@ const ansOut = document.getElementById('ansOut');
 let dc = null, zero = null, last = null;
 const rad = Math.PI / 180;
 
-// Auto-fill if opened via QR code URL hash
 if (location.hash.length > 2) {
-  offerIn.value = location.hash.slice(1);
+  offerIn.value = decodeURIComponent(location.hash.slice(1));
   status.textContent = 'Offer loaded! Tap Generate Answer Code.';
 }
 
@@ -70,60 +69,77 @@ function onOrientation(e) {
   }
 }
 
+// Switch to VR view ONLY when actual video frames start playing
+v.onplaying = () => {
+  v.style.display = 'block';
+  ui.style.display = 'none';
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  screen.orientation?.lock?.('landscape').catch(() => {});
+  navigator.wakeLock?.request?.('screen').catch(() => {});
+};
+
 document.getElementById('genAns').onclick = async () => {
+  status.textContent = 'Generating Answer...';
   try {
-    await document.documentElement.requestFullscreen();
-    await screen.orientation.lock('landscape');
-    await navigator.wakeLock.request('screen');
-  } catch (e) {}
+    const cleanInput = offerIn.value.replace(/\s+/g, '');
+    if (!cleanInput) {
+      status.textContent = 'Error: Paste PC Offer code first!';
+      return;
+    }
 
-  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-    try { await DeviceOrientationEvent.requestPermission(); } catch (e) {}
-  }
+    const raw = JSON.parse(atob(cleanInput));
+    const pc = new RTCPeerConnection({ iceServers: [] });
 
-  const pc = new RTCPeerConnection({ iceServers: [] });
+    pc.ontrack = ev => {
+      v.srcObject = ev.streams[0];
+      v.play().catch(() => {});
+    };
 
-  pc.ontrack = ev => {
-    v.srcObject = ev.streams[0];
-    v.style.display = 'block';
-    ui.style.display = 'none';
-    v.play();
-  };
+    pc.ondatachannel = ev => {
+      dc = ev.channel;
+    };
 
-  pc.ondatachannel = ev => {
-    dc = ev.channel;
-  };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        status.textContent = 'USB Linked! Starting video...';
+      } else if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+        v.style.display = 'none';
+        ui.style.display = 'grid';
+        status.textContent = 'Connection lost (' + pc.iceConnectionState + '). Retry.';
+      }
+    };
 
-  try {
-    const raw = JSON.parse(atob(offerIn.value.trim()));
     await pc.setRemoteDescription({ type: raw.t, sdp: raw.s });
     const ans = await pc.createAnswer();
     await pc.setLocalDescription(ans);
 
-    status.textContent = 'Gathering USB IP...';
     await new Promise(resolve => {
       if (pc.iceGatheringState === 'complete') return resolve();
+      const timer = setTimeout(resolve, 1200);
       pc.onicegatheringstatechange = () => {
-        if (pc.iceGatheringState === 'complete') resolve();
+        if (pc.iceGatheringState === 'complete') {
+          clearTimeout(timer);
+          resolve();
+        }
       };
-      setTimeout(resolve, 1500);
     });
 
     const lines = pc.localDescription.sdp.split('\r\n').filter(l => !l.startsWith('a=candidate:') || l.includes('typ host'));
     ansOut.value = btoa(JSON.stringify({ t: pc.localDescription.type, s: lines.join('\r\n') }));
-    status.textContent = '3. Copy Answer code & paste on PC!';
-  } catch (e) {
-    status.textContent = 'Invalid Offer code: ' + e.message;
-  }
+    status.textContent = 'DONE! Tap Copy Answer Code & paste on PC.';
 
-  window.addEventListener('deviceorientation', onOrientation);
-  v.onclick = () => { zero = last; };
+    window.addEventListener('deviceorientation', onOrientation);
+    v.onclick = () => { zero = last; };
+  } catch (e) {
+    status.textContent = 'Error: ' + e.message;
+  }
 };
 
 document.getElementById('copyAns').onclick = () => {
   ansOut.select();
-  navigator.clipboard.writeText(ansOut.value);
-  status.textContent = 'Copied! Paste into PC GeoFS box.';
+  ansOut.setSelectionRange(0, 99999);
+  navigator.clipboard?.writeText(ansOut.value).catch(() => document.execCommand('copy'));
+  status.textContent = 'Copied! Paste into PC GeoFS box & click Connect VR.';
 };
 </script>
 </body>
