@@ -77,9 +77,6 @@ $('gen').onclick = async () => {
   try {
     const [offerCode, topic] = $('offer').value.trim().split('#').pop().split('.');
     const offer = decodeLink(offerCode, 'offer');
-    // Chrome only lists the USB network address once media permission is granted.
-    say('Allow the microphone. It is only needed to find the USB address; nothing is recorded.');
-    (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop());
     pc?.close();
     pc = new RTCPeerConnection({ iceServers: [] });
     pc.ontrack = e => {
