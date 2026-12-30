@@ -23,7 +23,7 @@
   <h1>GeoFS USB VR</h1>
   <p id="status">Turn on USB tethering, then scan the PC's QR code or paste its offer.</p>
   <textarea id="offer" placeholder="Offer code from PC"></textarea>
-  <button id="gen" type="button">Create answer code</button>
+  <button id="gen" type="button">Send to PC</button>
   <textarea id="answer" readonly placeholder="Answer code appears here"></textarea>
   <button id="copy" type="button">Copy answer code</button>
   <button id="share" type="button">Share answer code</button>
@@ -69,13 +69,14 @@ const v = $('v'), say = t => { $('status').textContent = t; };
 let pc, dc, wake;
 if (location.hash.length > 2) {
   $('offer').value = location.hash.slice(1);
-  say('Offer loaded. Tap Create answer code.');
+  say('Offer loaded. Tap Send to PC.');
 }
 onhashchange = () => location.reload();
 
 $('gen').onclick = async () => {
   try {
-    const offer = decodeLink($('offer').value, 'offer');
+    const [offerCode, topic] = $('offer').value.trim().split('#').pop().split('.');
+    const offer = decodeLink(offerCode, 'offer');
     // Chrome only lists the USB network address once media permission is granted.
     say('Allow the microphone. It is only needed to find the USB address; nothing is recorded.');
     (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop());
@@ -102,7 +103,15 @@ $('gen').onclick = async () => {
     const code = encodeLink(pc.localDescription.sdp);
     $('answer').value = code;
     const ips = [...pc.localDescription.sdp.matchAll(/a=candidate:\S+ 1 udp \d+ (\S+) /gi)].map(m => m[1]);
-    say('Paste this code on the PC and click Connect VR. Phone addresses: ' + ips.join(', '));
+    const addresses = ' Phone addresses: ' + ips.join(', ');
+    try {
+      if (!/^gfsvr-[0-9a-f]{32}$/.test(topic)) throw new Error('no mailbox in offer');
+      const res = await fetch('https://ntfy.sh/' + topic, { method: 'POST', body: code });
+      if (!res.ok) throw new Error('relay error ' + res.status);
+      say('Sent. The PC should connect by itself.' + addresses);
+    } catch (err) {
+      say('Could not send (' + err.message + '). Copy the code and paste it on the PC.' + addresses);
+    }
   } catch (e) {
     say('Error: ' + e.message);
   }
