@@ -1,62 +1,105 @@
 // ==UserScript==
-// @name         GeoFS phone VR (no server)
-// @version      0.2
-// @match        https://www.geo-fs.com/geofs.php*
-// @match        https://geo-fs.com/geofs.php*
-// @require      https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js
-// @grant        none
+// @name         GeoFS USB VR
+// @namespace    https://ahnaf-nub.github.io/geofs-VR/
+// @version      2.2.0
+// @match        https://geo-fs.com/*
+// @match        https://www.geo-fs.com/*
+// @run-at       document-idle
+// @grant        unsafeWindow
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
+// @noframes
 // ==/UserScript==
 (() => {
-  // Change a 1 to -1 if that head movement goes the wrong way
-  const SIGN = { yaw: 1, pitch: 1, roll: 1 };
-  let head = null, saved = null, stream = null;
+'use strict';
+const sbs = document.createElement('canvas');
+sbs.width = 1280; sbs.height = 576;
+const ctx = sbs.getContext('2d', { alpha: false });
+let scene, saved, head, zero, taps = 0, busy = false;
+const recenter = () => { zero = head; };
+// Head prediction: aim slightly ahead to hide some of the delay. Alt+P toggles it.
+let lead = 50, last, lastTime = 0, speed = [0, 0, 0];
+function predict(o) {
+  const now = performance.now(), dt = Math.max(now - lastTime, 8);
+  const diff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  speed = speed.map((v, i) => last && dt < 200 ? 0.7 * v + 0.3 * diff(o[i], last[i]) / dt : 0);
+  last = o; lastTime = now;
+  return o.map((v, i) => v + speed[i] * lead);
+}
 
-  const wait = setInterval(() => {
-    const scene = window.geofs?.api?.viewer?.scene;
-    if (!scene) return;
-    clearInterval(wait);
-
-    scene.preRender.addEventListener(() => {
-      if (!head) return;
-      const cam = scene.camera;
-      saved = { d: cam.direction.clone(), u: cam.up.clone(), r: cam.right.clone() };
-      cam.lookRight(head.yaw * SIGN.yaw);
-      cam.lookUp(head.pitch * SIGN.pitch);
-      cam.twistRight(head.roll * SIGN.roll);
-    });
-    scene.postRender.addEventListener(() => {
-      if (!saved) return;
-      const cam = scene.camera;
-      saved.d.clone(cam.direction); saved.u.clone(cam.up); saved.r.clone(cam.right);
-      saved = null;
-    });
-
-    let code;
-    try { code = localStorage.vrCode; } catch (e) {}
-    code ||= Math.random().toString(36).slice(2, 10);
-    try { localStorage.vrCode = code; } catch (e) {}
-
-    const badge = document.createElement('div');
-    badge.textContent = 'VR code: ' + code;
-    badge.style.cssText = 'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:99999;background:#000;color:#fff;padding:6px 10px';
-    document.body.appendChild(badge);
-
-    const peer = new Peer('geofsvr-' + code);
-    const show = t => { badge.textContent = 'VR code: ' + code + ' | ' + t; console.log('[VR]', t); };
-    peer.on('open', () => show('PC ready'));
-    peer.on('error', e => show('error: ' + e.type));
-    peer.on('disconnected', () => peer.reconnect());
-    peer.on('connection', conn => {
-      show('phone found');
-      conn.on('iceStateChanged', st => show('link ' + st));
-      conn.on('open', () => {
-        scene.useWebVR = true;
-        badge.hidden = true;
-        stream ??= scene.canvas.captureStream(60);
-        peer.call(conn.peer, stream);
-      });
-      conn.on('data', m => { head = m; });
-      conn.on('close', () => { head = null; scene.useWebVR = false; badge.hidden = false; });
-    });
-  }, 1000);
+function preRender() {
+  if (!head) return;
+  const c = scene.camera;
+  zero ??= head;
+  saved = [c.direction.clone(), c.up.clone(), c.right.clone()];
+  const yaw = head[0] - zero[0];
+  c.lookRight(Math.atan2(Math.sin(yaw), Math.cos(yaw)));
+  c.lookUp(head[1] - zero[1]);
+  c.twistRight(head[2]);
+}
+function postRender() {
+  const src = scene.canvas, half = sbs.width / 2, aspect = half / sbs.height;
+  const w = Math.min(src.width, src.height * aspect), h = w / aspect;
+  for (const x of [0, half]) ctx.drawImage(src, (src.width - w) / 2, (src.height - h) / 2, w, h, x, 0, half, sbs.height);
+  if (saved) {
+    const c = scene.camera;
+    saved[0].clone(c.direction); saved[1].clone(c.up); saved[2].clone(c.right);
+    saved = null;
+  }
+  send();
+}
+let encoder, pending = [], count = 0;
+// Record: 4-byte length, 1-byte keyframe flag, H.264 data.
+function packet(chunk) {
+  const out = new Uint8Array(5 + chunk.byteLength);
+  new DataView(out.buffer).setUint32(0, chunk.byteLength);
+  out[4] = chunk.type === 'key' ? 1 : 0;
+  chunk.copyTo(out.subarray(5));
+  pending.push(out);
+  flush();
+}
+function send() {
+  if (!encoder || encoder.state === 'closed') {
+    encoder = new VideoEncoder({ output: packet, error: e => console.error('VR encoder', e) });
+    encoder.configure({ codec: 'avc1.42E028', width: sbs.width, height: sbs.height, bitrate: 10e6,
+      framerate: 60, latencyMode: 'realtime', avc: { format: 'annexb' } });
+    count = 0;
+  }
+  flush();
+  // Skip a picture before encoding it if the link is behind.
+  if (encoder.encodeQueueSize > 2 || pending.length > 3) return;
+  const frame = new VideoFrame(sbs, { timestamp: Math.round(performance.now() * 1000) });
+  encoder.encode(frame, { keyFrame: count++ % 60 === 0 });
+  frame.close();
+}
+// One request at a time keeps the video in order.
+function flush() {
+  if (busy || !pending.length) return;
+  busy = true;
+  const data = new Blob(pending.splice(0));
+  const done = () => { busy = false; };
+  GM_xmlhttpRequest({
+    method: 'POST', url: 'http://127.0.0.1:8080/frame', data, responseType: 'text', timeout: 2000,
+    onerror: done, ontimeout: done, onabort: done,
+    onload: res => {
+      done();
+      try {
+        const m = JSON.parse(res.responseText || res.response);
+        if (m.o) {
+          head = predict(m.o);
+          if (m.c !== taps) { taps = m.c; recenter(); }
+        }
+      } catch {}
+      flush();
+    }
+  });
+}
+const timer = setInterval(() => {
+  scene = unsafeWindow.geofs?.api?.viewer?.scene;
+  if (!scene) return;
+  clearInterval(timer);
+  scene.preRender.addEventListener(preRender);
+  scene.postRender.addEventListener(postRender);
+}, 1000);
+addEventListener('keydown', e => { if (e.altKey && e.code === 'KeyR') recenter(); if (e.altKey && e.code === 'KeyP') lead = lead ? 0 : 50; });
 })();
