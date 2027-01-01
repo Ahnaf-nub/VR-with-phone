@@ -16,7 +16,7 @@ p{margin:12px 0;line-height:1.5}
 button{font:1rem Marcellus,serif;color:inherit;margin:0 6px 8px 0;padding:11px 18px;background:#1c1730d9;border:1px solid #b98cff66;clip-path:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px)}
 #flat{background:linear-gradient(#a855f7,#6d28d9)}button:hover{filter:brightness(1.4)}button:focus-visible{outline:2px solid #fff;outline-offset:-4px}
 #tabs button[aria-pressed=true]{border-color:#ffe29a;color:#ffe29a;background:#4a3170}
-#maps{position:fixed;z-index:1;top:max(12px,env(safe-area-inset-top));right:12px}#maps[hidden]{display:none}
+#maps{position:fixed;z-index:1;top:max(12px,env(safe-area-inset-top));right:12px}#maps[hidden]{display:none}#re{position:fixed;z-index:1;top:max(12px,env(safe-area-inset-top));right:120px}#maps[hidden]+#re{display:none}
 #status{font-size:.9rem;opacity:.75}
 #bar{position:fixed;z-index:1;bottom:max(14px,env(safe-area-inset-bottom));left:0;right:0;display:flex;justify-content:center;gap:10px;pointer-events:none}
 #bar[hidden]{display:none}
@@ -24,10 +24,14 @@ button{font:1rem Marcellus,serif;color:inherit;margin:0 6px 8px 0;padding:11px 1
 #bar b{display:block;font-size:1.6rem;font-weight:400}
 #menu svg{width:clamp(72px,16vh,128px);height:auto;filter:drop-shadow(0 0 18px #a64dff88)}
 #eye{position:fixed;z-index:1;right:12px;bottom:90px;width:150px;border:1px solid #d9a85b;border-radius:10px;transform:scaleX(-1)}#eye[hidden]{display:none}
+#menu{flex-direction:column;align-items:flex-start;overscroll-behavior:contain}
+#menu,#menu *{touch-action:pan-y}
+.panel{flex-shrink:0}
+@media (max-height:520px){#menu{padding-top:12px;padding-bottom:12px}.panel{max-width:min(640px,92vw)}#menu svg{width:48px;float:left;margin-right:10px}#menu h1{font-size:2.2rem}#menu p{margin:6px 0;font-size:.85rem}#menu button{padding:8px 12px;font-size:.9rem;margin-bottom:6px}#tabs{margin-top:6px!important;clear:both}}
 </style></head><body>
 <canvas id="trail"></canvas>
 <div id="bar" hidden><div style="color:#ffe27a"><b>○</b>Lumara</div><div style="color:#7ee8d0"><b>→</b>Ventra</div><div style="color:#c59bff"><b>↑</b>Levora</div><div style="color:#6fb6ff"><b>ϟ</b>Fulgra</div></div>
-<button id="maps" hidden>☰ Maps</button>
+<button id="maps" hidden>☰ Maps</button><button id="re">⌖ Recentre</button>
 <video id="eye" playsinline muted hidden></video>
 <div id="menu"><div class="panel">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="emberWitz emblem">
@@ -213,9 +217,10 @@ let stroke=null,mode='flat',mouse=new THREE.Vector2(),ray=new THREE.Raycaster();
 const dom=R.domElement;
 dom.onpointerdown=e=>{if(mode!=='xr'){dom.onpointermove(e);stroke=[[e.clientX,e.clientY]]}};
 dom.onpointermove=e=>{if(!stroke)mouse.set(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2);if(!stroke||mode==='xr')return;const a=stroke.at(-1);stroke.push([e.clientX,e.clientY]);tg.strokeStyle='#ffe6a8';tg.lineWidth=4;tg.shadowColor='#fa3';tg.shadowBlur=14;tg.beginPath();tg.moveTo(...a);tg.lineTo(e.clientX,e.clientY);tg.stroke()};
-dom.onpointerup=()=>{if(!stroke||mode==='xr')return;cast(classify(stroke));stroke=null;tg.clearRect(0,0,T.width,T.height)};
+dom.onpointerup=()=>{if(!stroke||mode==='xr')return;if(mode==='vr'&&stroke.length<4)recentre();else cast(classify(stroke));stroke=null;tg.clearRect(0,0,T.width,T.height)};
 const ctl=R.xr.getController(0);S.add(ctl);let xrs=null;
 let split=false;
+ctl.addEventListener('select',()=>{if(split)recentre()});
 ctl.addEventListener('selectstart',()=>{if(!split)xrs=[]});ctl.addEventListener('selectend',()=>{if(xrs)cast(classify(xrs));xrs=null});
 // phone orientation
 let o=null;const q=new THREE.Quaternion(),fix=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),Z=new V(0,0,1),E=new THREE.Euler();
@@ -223,12 +228,18 @@ addEventListener('deviceorientation',e=>{if(e.alpha!=null)o=e});
 // wand over Bluetooth
 let bw=null,off={y:0,p:0,h:0};const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e';
 $('ble').onclick=async()=>{try{const d=await navigator.bluetooth.requestDevice({filters:[{services:[NUS]}]});const s=await(await d.gatt.connect()).getPrimaryService(NUS);const c=await s.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
-c.addEventListener('characteristicvaluechanged',e=>{const a=new TextDecoder().decode(e.target.value).split(',');if(a[0]==='A'){const first=!bw;bw={y:a[1]*Math.PI/180,p:a[2]*Math.PI/180};if(first)recentre()}else if(a[0]==='S')cast(+a[1])});
+c.addEventListener('characteristicvaluechanged',e=>{const a=new TextDecoder().decode(e.target.value).split(',');if(a[0]==='A'){const first=!bw;bw={y:a[1]*Math.PI/180,p:a[2]*Math.PI/180};if(first)off={y:bw.y,p:bw.p,h:yawOf(cam.quaternion)}}else if(a[0]==='R')recentre();else if(a[0]==='S')cast(+a[1])});
 await c.startNotifications();d.addEventListener('gattserverdisconnected',()=>{bw=null;$('status').textContent='Wand disconnected. Pair it again.'});$('status').textContent='Wand paired. Point it forward, then tap Recentre.'}catch(e){$('status').textContent='Pairing failed: use Chrome on Android or desktop, over HTTPS.'}};
-const heading=()=>E.setFromQuaternion(cam.quaternion,'YXZ').y;
-function recentre(){if(bw)off={y:bw.y,p:bw.p,h:heading()}}
-$('center').onclick=recentre;
-async function start(m){startHand(m);cam.fov=75;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ac=ac||new AudioContext();mode=m;$('menu').style.display='none';$('bar').hidden=$('maps').hidden=m!=='flat';say('Cast to begin');
+let yaw0=0,pending=0;const UP=new V(0,1,0),yawQ=new THREE.Quaternion();
+const yawOf=a=>E.setFromQuaternion(a,'YXZ').y;
+// make the current view direction (and wand direction) the new "forward"
+function recentre(){
+if(mode==='xr'){const base=R.xr.getReferenceSpace(),a=yawOf(cam.quaternion),p=cam.position;
+if(base)R.xr.setReferenceSpace(base.getOffsetReferenceSpace(new XRRigidTransform({x:p.x,y:p.y,z:p.z},{x:0,y:Math.sin(a/2),z:0,w:Math.cos(a/2)})))}
+else if(o)yaw0=yawOf(q);
+if(bw)off={y:bw.y,p:bw.p,h:0};say('Recentred')}
+$('center').onclick=recentre;$('re').onclick=recentre;
+async function start(m){pending=20;startHand(m);cam.fov=75;cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ac=ac||new AudioContext();mode=m;$('menu').style.display='none';$('bar').hidden=$('maps').hidden=m!=='flat';say('Cast to begin');
 try{await DeviceOrientationEvent.requestPermission?.()}catch(e){}
 if(m==='vr'){try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}}}
 // camera hand casting (MediaPipe) for players without a wand
@@ -284,9 +295,9 @@ try{const z=localStorage.getItem('ewSize');if(z){$('size').value=z;lens.uniforms
 addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();R.setSize(innerWidth,innerHeight);T.width=innerWidth;T.height=innerHeight});
 say(msg);let last=0;
 R.setAnimationLoop(t=>{const dt=Math.min((t-last)/1000,.05);last=t;
-if(o&&mode!=='xr'){const r=Math.PI/180;q.setFromEuler(E.set(o.beta*r,o.alpha*r,-o.gamma*r,'YXZ')).multiply(fix).multiply(new THREE.Quaternion().setFromAxisAngle(Z,-(screen.orientation?.angle||0)*r));cam.quaternion.copy(q)}
+if(o&&mode!=='xr'){const r=Math.PI/180;q.setFromEuler(E.set(o.beta*r,o.alpha*r,-o.gamma*r,'YXZ')).multiply(fix).multiply(new THREE.Quaternion().setFromAxisAngle(Z,-(screen.orientation?.angle||0)*r));cam.quaternion.copy(q).premultiply(yawQ.setFromAxisAngle(UP,-yaw0))}
 if(split)R.xr.updateCamera(cam);
-const head=mode==='xr'&&!split?R.xr.getCamera():cam;
+const head=cam;if(pending&&!--pending)recentre();
 wand.position.set(split||mode==='vr'?-.12:-.2*Math.min(cam.aspect,1.3),-.19,-.34).applyQuaternion(head.quaternion).add(head.position);
 if(bw)wand.quaternion.setFromEuler(E.set(bw.p-off.p,bw.y-off.y+off.h,0,'YXZ'));
 else if(mode==='xr'&&!split){if(!xrs)ctl.getWorldQuaternion(wand.quaternion)}
